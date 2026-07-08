@@ -150,6 +150,9 @@ contract OPContractsManagerContainer_IsDevFeatureEnabled_Test is OPContractsMana
         vm.assume(feature != DevFeatures.L2CM);
         // CannonKona is hardcoded enabled. TODO(#20084): remove with the broader CannonKonaFlag cleanup.
         vm.assume(feature != DevFeatures.CANNON_KONA);
+        // SuperRootGamesMigration is hardcoded enabled. TODO(#21662): remove with the broader SuperRootGamesMigration
+        // cleanup.
+        vm.assume(feature != DevFeatures.SUPER_ROOT_GAMES_MIGRATION);
 
         // Create a bitmap with all bits set except the one we're testing.
         bytes32 bitmap = bytes32(type(uint256).max ^ (uint256(1) << _bitIndex));
@@ -166,6 +169,9 @@ contract OPContractsManagerContainer_IsDevFeatureEnabled_Test is OPContractsMana
         vm.assume((_feature & DevFeatures.L2CM) != DevFeatures.L2CM);
         // CannonKona is hardcoded enabled. TODO(#20084): remove with the broader CannonKonaFlag cleanup.
         vm.assume((_feature & DevFeatures.CANNON_KONA) != DevFeatures.CANNON_KONA);
+        // SuperRootGamesMigration is hardcoded enabled. TODO(#21662): remove with the broader SuperRootGamesMigration
+        // cleanup.
+        vm.assume((_feature & DevFeatures.SUPER_ROOT_GAMES_MIGRATION) != DevFeatures.SUPER_ROOT_GAMES_MIGRATION);
         OPContractsManagerContainer container = _deploy(bytes32(0));
 
         assertFalse(container.isDevFeatureEnabled(_feature));

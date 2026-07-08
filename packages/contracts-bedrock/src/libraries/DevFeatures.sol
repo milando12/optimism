@@ -64,6 +64,9 @@ library DevFeatures {
         if (hasFlag(_feature, L2CM)) return true;
         // CannonKona is enabled by default. TODO(#20084): remove with the broader CannonKonaFlag cleanup.
         if (hasFlag(_feature, CANNON_KONA)) return true;
+        // SuperRootGamesMigration is enabled by default. TODO(#21662): remove with the broader SuperRootGamesMigration
+        // cleanup.
+        if (hasFlag(_feature, SUPER_ROOT_GAMES_MIGRATION)) return true;
         return _feature != 0 && hasFlag(_bitmap, _feature);
     }
 

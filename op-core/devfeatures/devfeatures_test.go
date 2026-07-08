@@ -86,11 +86,15 @@ func TestIsDevFeatureEnabled(t *testing.T) {
 	}{
 		{"L2CM", L2CMFlag},
 		{"CannonKona", CannonKonaFlag},
+		{"SuperRootGamesMigration", SuperRootGamesMigrationFlag},
 	}
 
 	t.Run("all against empty", func(t *testing.T) {
 		// Strip hardcoded-enabled flags.
-		require.False(t, IsDevFeatureEnabled(EMPTY_FEATURES, and(ALL_FEATURES, not(or(L2CMFlag, CannonKonaFlag)))))
+		require.False(t, IsDevFeatureEnabled(
+			EMPTY_FEATURES,
+			and(ALL_FEATURES, not(or(L2CMFlag, CannonKonaFlag, SuperRootGamesMigrationFlag))),
+		))
 	})
 
 	for _, c := range hardcoded {

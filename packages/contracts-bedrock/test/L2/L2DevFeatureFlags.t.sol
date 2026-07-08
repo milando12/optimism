@@ -32,7 +32,7 @@ abstract contract L2DevFeatureFlags_TestInit is CommonTest {
 contract L2DevFeatureFlags_Version_Test is L2DevFeatureFlags_TestInit {
     /// @notice Tests that the `version` function returns a the correct string.
     function test_version_succeeds() public view {
-        assertEq(keccak256(bytes(l2DevFeatureFlags.version())), keccak256(bytes("1.0.0")), "Versions should match");
+        assertEq(keccak256(bytes(l2DevFeatureFlags.version())), keccak256(bytes("1.0.1")), "Versions should match");
     }
 }
 
@@ -67,6 +67,9 @@ contract L2DevFeatureFlags_IsDevFeatureEnabled_Test is L2DevFeatureFlags_TestIni
         vm.assume((_feature & DevFeatures.L2CM) != DevFeatures.L2CM);
         // CannonKona is hardcoded enabled. TODO(#20084): remove with the broader CannonKonaFlag cleanup.
         vm.assume((_feature & DevFeatures.CANNON_KONA) != DevFeatures.CANNON_KONA);
+        // SuperRootGamesMigration is hardcoded enabled. TODO(#21662): remove with the broader SuperRootGamesMigration
+        // cleanup.
+        vm.assume((_feature & DevFeatures.SUPER_ROOT_GAMES_MIGRATION) != DevFeatures.SUPER_ROOT_GAMES_MIGRATION);
         // Ensure `devFeatureBitmap` contains bytes32(0)
         vm.store(address(l2DevFeatureFlags), bytes32(uint256(keccak256("l2devfeatureflags.bitmap")) - 1), bytes32(0));
         assertFalse(l2DevFeatureFlags.isDevFeatureEnabled(_feature));
@@ -82,6 +85,13 @@ contract L2DevFeatureFlags_IsDevFeatureEnabled_Test is L2DevFeatureFlags_TestIni
     /// @dev TODO(#20084): remove with the broader CannonKonaFlag cleanup.
     function test_isDevFeatureEnabled_cannonKonaAlwaysEnabled_succeeds() public view {
         assertTrue(l2DevFeatureFlags.isDevFeatureEnabled(DevFeatures.CANNON_KONA));
+    }
+
+    /// @notice Tests that `isDevFeatureEnabled(SUPER_ROOT_GAMES_MIGRATION)` always returns true regardless of stored
+    /// bitmap.
+    /// @dev TODO(#21662): remove with the broader SuperRootGamesMigration cleanup.
+    function test_isDevFeatureEnabled_superRootGamesMigrationAlwaysEnabled_succeeds() public view {
+        assertTrue(l2DevFeatureFlags.isDevFeatureEnabled(DevFeatures.SUPER_ROOT_GAMES_MIGRATION));
     }
 
     /// @notice Tests that `isDevFeatureEnabled` returns true for a multi-bit query that includes
