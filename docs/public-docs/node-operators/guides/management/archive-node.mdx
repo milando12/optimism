@@ -41,7 +41,7 @@ Set on `op-node`:
 --syncmode=execution-layer
 ```
 
-Do not pass any `--prune.*` flags to op-reth.
+Do not pass any `--prune.*` flags to op-reth for a full archive node. If you don't need full history and want to reclaim disk, see [Pruning op-reth](#pruning-op-reth) below for the pruning modes that are safe on the OP Stack.
 
 ### Nethermind
 
@@ -64,7 +64,7 @@ Enable archive mode on Nethermind using the archive network configuration:
 ### op-geth
 
 <Warning>
-  **op-geth reaches end-of-support on 2026-05-31 and will not support the L1 Glamsterdam hardfork.** New deployments should use op-reth. See the [op-geth deprecation notice](/notices/op-geth-deprecation) for the full migration plan.
+  **op-geth has reached end-of-support (2026-05-31) and does not support the now-active Karst hardfork, so op-geth nodes can no longer follow the canonical chain.** New deployments should use op-reth. See the [op-geth deprecation notice](/notices/op-geth-deprecation) for the full migration plan.
 </Warning>
 
 Set on `op-node`:
@@ -83,6 +83,33 @@ Set on `op-geth`:
 <Info>
   Both flags are not the default settings and must be explicitly configured. The `--syncmode=full` flag ensures every block is executed, and `--gcmode=archive` disables state pruning.
 </Info>
+
+## Pruning op-reth
+
+If you don't need a full archive node, you can prune op-reth to reclaim disk. The one rule: **never prune block bodies.** op-node's execution-layer sync reads the L1-info deposit transaction — the first transaction of every block — from the block body at the head placed [`--syncmode.offset-el-safe`](/node-operators/reference/op-node-config#syncmode-offset-el-safe) behind the tip. If that body has been pruned, EL sync fails with `l2 block is missing L1 info deposit tx`.
+
+Two settings prune bodies and must be avoided on the OP Stack:
+
+*   **`--minimal`** — not supported. Among other things it prunes block bodies (to a fixed 10,064-block window).
+*   **[`--prune.bodies.distance`](/node-operators/reference/op-reth-config#prune-bodies-distance)** — do not set it; it prunes bodies too.
+
+To reclaim disk, prune the state and receipt segments instead, leaving block bodies fully intact. Set the same depth on each:
+
+```shell
+--prune.minimum-distance=<depth>
+--prune.receipts.distance=<depth>
+--prune.account-history.distance=<depth>
+--prune.storage-history.distance=<depth>
+```
+
+Recommended `<depth>` (in blocks), matching production:
+
+*   **`22000`** for sequencer-side nodes — covers the 12h sequencing window (≈ 21,600 blocks at a 2s block time).
+*   **`1296000`** (~30 days at 2s) for nodes that need more history.
+
+<Warning>
+  Never prune block bodies on an OP Stack node. `--minimal` and `--prune.bodies.distance` both remove them and break execution-layer sync with `l2 block is missing L1 info deposit tx`. Prune only the state and receipt segments shown above.
+</Warning>
 
 ## How archive sync works
 
