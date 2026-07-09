@@ -4,6 +4,8 @@
 #[cfg(target_os = "zkvm")]
 sp1_zkvm::entrypoint!(main);
 
+mod consolidation;
+
 use std::{collections::BTreeMap, sync::Arc};
 
 use alloy_consensus::{Header, Sealed};
@@ -22,10 +24,8 @@ use kona_sp1_client_utils::{
     BlobStore,
     boot::BootInfoStruct,
     super_root::{
-        SuperConsolidationInputs, SuperConsolidationOutputs, SuperConsolidationTransition,
-        SuperInteropInputs, SuperInteropOutputs, SuperOptimisticBlock, SuperOutputRoot,
-        SuperRangeInputs, SuperRangeOutputs, SuperRangeTransition, SuperRootError,
-        hash_super_root_proof,
+        SuperInteropInputs, SuperInteropOutputs, SuperOptimisticBlock, SuperRangeInputs,
+        SuperRangeOutputs, SuperRangeTransition, hash_super_root_proof,
     },
     witness::{
         DefaultWitnessData, WitnessData, executor::WitnessExecutor, preimage_store::PreimageStore,
@@ -55,7 +55,7 @@ async fn run(inputs: SuperInteropInputs) -> anyhow::Result<SuperInteropOutputs> 
             Ok(SuperInteropOutputs::Range(build_range_outputs(inputs).await?))
         }
         SuperInteropInputs::Consolidation(inputs) => {
-            Ok(SuperInteropOutputs::Consolidation(build_consolidation_outputs(inputs)?))
+            Ok(SuperInteropOutputs::Consolidation(consolidation::build_outputs(inputs).await?))
         }
     }
 }
@@ -68,8 +68,8 @@ async fn build_range_outputs(inputs: SuperRangeInputs) -> anyhow::Result<SuperRa
         .collect::<Result<Vec<_>, _>>()?;
 
     let (oracle, beacon) = read_witness().await?;
-    let dependency_set = Arc::new(load_dependency_set(&inputs, oracle.as_ref()).await?);
-    let rollup_configs = load_rollup_configs(&inputs, oracle.as_ref()).await?;
+    let dependency_set = Arc::new(load_dependency_set(&inputs.chain_ids, oracle.as_ref()).await?);
+    let rollup_configs = load_rollup_configs(&inputs.chain_ids, oracle.as_ref()).await?;
     let l1_config = load_l1_config(&rollup_configs, oracle.as_ref()).await?;
 
     let mut transitions = Vec::with_capacity(inputs.claimed_transitions.len());
@@ -96,38 +96,10 @@ async fn build_range_outputs(inputs: SuperRangeInputs) -> anyhow::Result<SuperRa
     })
 }
 
-fn build_consolidation_outputs(
-    inputs: SuperConsolidationInputs,
-) -> Result<SuperConsolidationOutputs, SuperRootError> {
-    // TODO: replace this with witness-backed interop consolidation over the timestamp span.
-    let transitions = inputs
-        .transitions
-        .into_iter()
-        .map(|input| {
-            ensure_matching_consolidation_outputs(
-                &input.optimistic_blocks,
-                &input.claimed_super_root_proof.super_root.output_roots,
-            )?;
-            let super_root = hash_super_root_proof(&input.claimed_super_root_proof)?;
-            Ok(SuperConsolidationTransition {
-                timestamp: input.claimed_super_root_proof.super_root.timestamp,
-                optimistic_blocks: input.optimistic_blocks,
-                super_root,
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    Ok(SuperConsolidationOutputs {
-        span: inputs.span,
-        previous_super_root: inputs.previous_super_root,
-        transitions,
-    })
-}
-
-async fn read_witness() -> anyhow::Result<(Arc<PreimageStore>, BlobStore)> {
+pub(crate) async fn read_witness() -> anyhow::Result<(Arc<PreimageStore>, BlobStore)> {
     let witness_rkyv_bytes: Vec<u8> = sp1_zkvm::io::read_vec();
     let witness_data = rkyv::from_bytes::<DefaultWitnessData, RkyvError>(&witness_rkyv_bytes)
-        .map_err(|err| anyhow!("failed to deserialize range witness data: {err}"))?;
+        .map_err(|err| anyhow!("failed to deserialize super-range witness data: {err}"))?;
 
     witness_data
         .get_oracle_and_blob_provider()
@@ -135,11 +107,11 @@ async fn read_witness() -> anyhow::Result<(Arc<PreimageStore>, BlobStore)> {
         .map_err(|err| anyhow!("failed to load oracle and blob provider: {err}"))
 }
 
-async fn load_dependency_set(
-    inputs: &SuperRangeInputs,
+pub(crate) async fn load_dependency_set(
+    input_chain_ids: &[U256],
     oracle: &PreimageStore,
 ) -> anyhow::Result<DependencySet> {
-    let chain_ids = input_chain_ids_as_u64(inputs)?;
+    let chain_ids = input_chain_ids_as_u64(input_chain_ids)?;
     let dependency_set = if let Some(dependency_set) =
         chain_ids.first().and_then(|chain_id| DEPENDENCY_SETS.get(chain_id))
     {
@@ -153,15 +125,15 @@ async fn load_dependency_set(
             .map_err(|err| anyhow!("failed to decode dependency set fallback: {err}"))?
     };
 
-    ensure_dependency_set_matches_inputs(&inputs.chain_ids, &dependency_set)?;
+    ensure_dependency_set_matches_inputs(input_chain_ids, &dependency_set)?;
     Ok(dependency_set)
 }
 
-async fn load_rollup_configs(
-    inputs: &SuperRangeInputs,
+pub(crate) async fn load_rollup_configs(
+    input_chain_ids: &[U256],
     oracle: &PreimageStore,
 ) -> anyhow::Result<BTreeMap<u64, RollupConfig>> {
-    let chain_ids = input_chain_ids_as_u64(inputs)?;
+    let chain_ids = input_chain_ids_as_u64(input_chain_ids)?;
     let rollup_configs = if chain_ids.iter().all(|chain_id| ROLLUP_CONFIGS.contains_key(chain_id)) {
         chain_ids
             .iter()
@@ -177,7 +149,7 @@ async fn load_rollup_configs(
         decode_rollup_config_fallback(&serialized, &chain_ids)?
     };
 
-    ensure_rollup_configs_match_inputs(&inputs.chain_ids, &rollup_configs)?;
+    ensure_rollup_configs_match_inputs(input_chain_ids, &rollup_configs)?;
     Ok(rollup_configs)
 }
 
@@ -225,7 +197,7 @@ fn ensure_rollup_configs_match_inputs(
     Ok(())
 }
 
-async fn load_l1_config(
+pub(crate) async fn load_l1_config(
     rollup_configs: &BTreeMap<u64, RollupConfig>,
     oracle: &PreimageStore,
 ) -> anyhow::Result<L1ChainConfig> {
@@ -256,9 +228,8 @@ async fn load_l1_config(
         .map_err(|err| anyhow!("failed to decode L1 config fallback: {err}"))
 }
 
-fn input_chain_ids_as_u64(inputs: &SuperRangeInputs) -> anyhow::Result<Vec<u64>> {
-    inputs
-        .chain_ids
+fn input_chain_ids_as_u64(input_chain_ids: &[U256]) -> anyhow::Result<Vec<u64>> {
+    input_chain_ids
         .iter()
         .map(|chain_id| {
             if *chain_id > U256::from(u64::MAX) {
@@ -489,9 +460,15 @@ async fn validate_range_transition_output(
 }
 
 fn transition_chain_id_as_u64(transition: &SuperRangeTransition) -> anyhow::Result<u64> {
-    let chain_id = transition.optimistic_block.chain_id;
+    optimistic_chain_id_as_u64(&transition.optimistic_block)
+}
+
+pub(crate) fn optimistic_chain_id_as_u64(
+    optimistic_block: &SuperOptimisticBlock,
+) -> anyhow::Result<u64> {
+    let chain_id = optimistic_block.chain_id;
     if chain_id > U256::from(u64::MAX) {
-        bail!("super-range transition chain ID {chain_id} does not fit in u64");
+        bail!("super-range optimistic block chain ID {chain_id} does not fit in u64");
     }
     Ok(chain_id.saturating_to::<u64>())
 }
@@ -533,7 +510,7 @@ fn previous_output_root(
         })
 }
 
-async fn fetch_output_block_hash(
+pub(crate) async fn fetch_output_block_hash(
     oracle: &PreimageStore,
     output_root: B256,
 ) -> anyhow::Result<B256> {
@@ -556,7 +533,10 @@ async fn fetch_output_block_hash(
     Ok(B256::from_slice(&output_preimage[96..128]))
 }
 
-async fn fetch_l2_header(oracle: &PreimageStore, block_hash: B256) -> anyhow::Result<Header> {
+pub(crate) async fn fetch_l2_header(
+    oracle: &PreimageStore,
+    block_hash: B256,
+) -> anyhow::Result<Header> {
     let header_rlp = oracle
         .get(PreimageKey::new_keccak256(*block_hash))
         .await
@@ -570,26 +550,6 @@ async fn fetch_l2_header(oracle: &PreimageStore, block_hash: B256) -> anyhow::Re
     );
 
     Ok(header)
-}
-
-fn ensure_matching_consolidation_outputs(
-    optimistic_blocks: &[SuperOptimisticBlock],
-    claimed_output_roots: &[SuperOutputRoot],
-) -> Result<(), SuperRootError> {
-    for (optimistic_block, claimed_output_root) in
-        optimistic_blocks.iter().zip(claimed_output_roots)
-    {
-        let claimed_output_root = claimed_output_root.output_root;
-        if optimistic_block.output_root != claimed_output_root {
-            return Err(SuperRootError::MismatchedConsolidationOutputRoot {
-                chain_id: optimistic_block.chain_id,
-                optimistic_output_root: optimistic_block.output_root,
-                claimed_output_root,
-            });
-        }
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]
@@ -739,7 +699,7 @@ mod tests {
             claimed_transitions: vec![transition],
         };
 
-        let loaded = block_on(load_dependency_set(&inputs, &oracle)).unwrap();
+        let loaded = block_on(load_dependency_set(&inputs.chain_ids, &oracle)).unwrap();
 
         assert_eq!(loaded, dependency_set);
         assert_eq!(loaded.override_message_expiry_window, Some(123));
@@ -758,7 +718,7 @@ mod tests {
             .unwrap();
         let inputs = range_inputs_for_chain_ids(&[u64::MAX - 1, u64::MAX]);
 
-        let err = block_on(load_rollup_configs(&inputs, &oracle)).unwrap_err();
+        let err = block_on(load_rollup_configs(&inputs.chain_ids, &oracle)).unwrap_err();
 
         assert!(err.to_string().contains("must exactly match"), "unexpected error: {err}");
     }
